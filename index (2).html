@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#09090b">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<title>Nube</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;height:100dvh;overflow:hidden;background:#1c0509;color:#f8e9ec;font-family:system-ui,sans-serif;display:flex;flex-direction:column}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;min-width:44px;min-height:44px;border-radius:12px}
+[hidden]{display:none!important}
+header{display:flex;align-items:center;gap:8px;padding:8px 10px}
+header b{flex:1;text-align:center;font:600 20px Georgia,serif}
+header button{font-size:22px}
+#stage{flex:1;position:relative;min-height:0}
+video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.45}
+#hero{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:20px}
+#hero img{width:min(70%,300px);filter:drop-shadow(0 0 24px #a80f30)}
+h1{font:400 28px Georgia,serif;margin:18px 0 0}
+#chat{position:absolute;inset:0;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:14px}
+.m{overflow-wrap:anywhere;flex:none;white-space:pre-wrap;line-height:1.5;align-self:stretch}
+.yo{align-self:flex-end;max-width:85%;background:#4a0d19;border-radius:18px;padding:10px 14px}
+#load{width:90px;border-radius:50%;align-self:flex-start;flex:none}
+footer{padding:8px 10px 12px}
+#form{background:#2e0a11;border:1px solid #5c1a27;border-radius:26px;padding:8px}
+#txt{width:100%;background:none;border:0;outline:0;color:#fff;font:inherit;font-size:16px;padding:8px 10px}
+.row{display:flex;gap:6px;align-items:center}
+.row span{flex:1}
+.c{width:44px;height:44px;border-radius:50%;background:#42101a;font-size:20px;flex:none}
+#mic{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#send{background:#b01235}
+.on{background:#e0163c!important}
+#shade{position:fixed;inset:0;background:#0009;z-index:5}
+#menu{position:fixed;top:0;bottom:0;left:0;width:80%;max-width:320px;z-index:6;background:#24070d;padding:14px 10px;display:flex;flex-direction:column;gap:4px}
+#menu .t{display:flex;align-items:center;gap:10px;font:600 22px Georgia,serif;padding:0 6px 12px}
+#menu .t img{width:36px;height:36px;border-radius:10px}
+#menu button{text-align:left;padding:0 12px}
+#menu small{opacity:.6;padding:12px 12px 4px}
+#list{flex:1;overflow-y:auto;display:flex;flex-direction:column}
+#list button{flex:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#new{background:#b01235}
+</style>
+</head>
+<body>
+<header><button id="ham" aria-label="Menú">☰</button><b>Nube</b><button id="vol" aria-label="Voz">🔊</button></header>
+<div id="shade" hidden></div>
+<nav id="menu" hidden>
+<div class="t"><img src="icon-192.png" alt="">Nube</div>
+<button id="new">＋ Nueva charla</button>
+<small>Recientes</small><div id="list"></div>
+<button id="key">🔑 Poner clave</button>
+</nav>
+<main id="stage">
+<video id="cam" autoplay playsinline muted hidden></video>
+<div id="hero"><img src="nube.png" alt="Nube carmesí con alambre de púas"><h1>¿Charla a la luz de la luna?</h1></div>
+<div id="chat" aria-live="polite" hidden><img id="load" src="cargando.gif" alt="Cargando" hidden></div>
+</main>
+<footer>
+<form id="form"><input id="txt" placeholder="Preguntale a Nube" aria-label="Pregunta" autocomplete="off">
+<div class="row"><button type="button" class="c" id="camBtn" aria-label="Cámara">📷</button><button type="button" class="c" id="flip" aria-label="Girar cámara" hidden>🔄</button><span></span><button type="button" class="c" id="mic" aria-label="Mantené pulsado para hablar">🎙</button><button class="c" id="send" aria-label="Enviar">↑</button></div></form>
+</footer>
+<script>
+const $=id=>document.getElementById(id);
+const history=[];
+let stream=null, facing='environment', busy=false, sound=true, rec=null;
+
+function showChat(){$('hero').hidden=true;$('chat').hidden=false}
+function add(text,me){
+  showChat();
+  const d=document.createElement('div');
+  d.className='m'+(me?' yo':''); d.textContent=text;
+  $('chat').insertBefore(d,$('load'));
+  $('chat').scrollTop=$('chat').scrollHeight;
+}
+function askKey(){
+  const k=prompt('Pegá tu clave de Gemini (se guarda solo en este celular):');
+  if(k) localStorage.setItem('gkey',k.trim());
+}
+let chats=[], current=Date.now();
+try{chats=JSON.parse(localStorage.getItem('chats')||'[]')}catch{}
+function menu(open){$('menu').hidden=$('shade').hidden=!open}
+function clearChat(){document.querySelectorAll('.m').forEach(m=>m.remove());history.length=0;$('chat').hidden=true;$('hero').hidden=false}
+function save(){
+  if(!history.length) return;
+  chats=[{id:current,msgs:history.slice(-40)},...chats.filter(c=>c.id!==current)].slice(0,15);
+  try{localStorage.setItem('chats',JSON.stringify(chats))}catch{}
+  draw();
+}
+function draw(){
+  $('list').replaceChildren(...chats.map(c=>{
+    const b=document.createElement('button');
+    b.textContent=c.msgs[0].parts[0].text;
+    b.onclick=()=>{if(busy)return;clearChat();current=c.id;history.push(...c.msgs);c.msgs.forEach(m=>add(m.parts[0].text,m.role==='user'));menu(false)};
+    return b;
+  }));
+}
+draw();
+$('ham').onclick=()=>menu(true);
+$('shade').onclick=()=>menu(false);
+$('new').onclick=()=>{if(busy)return;clearChat();current=Date.now();menu(false)};
+$('key').onclick=()=>{menu(false);askKey()};
+$('vol').onclick=()=>{sound=!sound;$('vol').textContent=sound?'🔊':'🔇';if(!sound)speechSynthesis.cancel()};
+
+function photo(){
+  const v=$('cam');
+  if(!stream||!v.videoWidth) return null;
+  const c=document.createElement('canvas');
+  const s=Math.min(1,768/v.videoWidth);
+  c.width=v.videoWidth*s; c.height=v.videoHeight*s;
+  c.getContext('2d').drawImage(v,0,0,c.width,c.height);
+  return c.toDataURL('image/jpeg',0.8).split(',')[1];
+}
+
+async function send(q,voice){
+  q=q.trim();
+  if(!q||busy) return;
+  if(!localStorage.getItem('gkey')) askKey();
+  const key=localStorage.getItem('gkey');
+  if(!key) return;
+  busy=true; add(q,true); $('txt').value='';
+  $('load').hidden=false; $('chat').scrollTop=$('chat').scrollHeight;
+  const parts=[{text:q}], img=photo();
+  if(img) parts.push({inline_data:{mime_type:'image/jpeg',data:img}});
+  try{
+    const body=JSON.stringify({
+      system_instruction:{parts:[{text:'Te llamás Nube. Respondés en español, claro y breve, sin usar markdown.'}]},
+      contents:[...history.slice(-10),{role:'user',parts}]
+    });
+    let j, error;
+    for(const model of ['gemini-flash-latest','gemini-3.5-flash-lite']){
+      try{
+        const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',{
+          method:'POST',
+          headers:{'Content-Type':'application/json','x-goog-api-key':key},
+          body, signal:AbortSignal.timeout(25000)
+        });
+        const data=await r.json();
+        if(r.ok){j=data;break}
+        error=data.error?.message||r.status;
+        if(r.status!==429&&r.status<500) break;
+      }catch(e){ error=e.name==='TimeoutError'?'Tardó demasiado. Probá de nuevo.':e.message; }
+    }
+    if(!j) throw new Error(error);
+    const a=(j.candidates?.[0]?.content?.parts||[]).filter(p=>!p.thought).map(p=>p.text||'').join('')||'No pude responder eso.';
+    history.push({role:'user',parts:[{text:q}]},{role:'model',parts:[{text:a}]});
+    add(a); save();
+    if(voice&&sound){
+      const u=new SpeechSynthesisUtterance(a); u.lang='es-AR';
+      speechSynthesis.cancel(); speechSynthesis.speak(u);
+    }
+  }catch(e){ add('Error: '+e.message); }
+  $('load').hidden=true; busy=false;
+}
+$('form').onsubmit=e=>{e.preventDefault();send($('txt').value,false)};
+
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+function release(){ rec?.stop(); }
+$('mic').onpointerdown=e=>{
+  e.preventDefault();
+  if(!SR){add('Este navegador no permite dictado. Probá con Chrome.');return}
+  if(rec) return;
+  speechSynthesis.cancel();
+  let said='';
+  rec=new SR(); rec.lang='es-AR'; rec.continuous=true;
+  rec.onresult=ev=>{said=[...ev.results].map(r=>r[0].transcript).join(' ')};
+  rec.onerror=ev=>{if(ev.error!=='aborted') add('No te pude escuchar ('+ev.error+').')};
+  rec.onend=()=>{rec=null;$('mic').classList.remove('on');send(said,true)};
+  $('mic').classList.add('on');
+  $('mic').setPointerCapture(e.pointerId);
+  rec.start();
+};
+$('mic').onpointerup=$('mic').onpointercancel=release;
+$('mic').oncontextmenu=e=>e.preventDefault();
+
+function stop(){
+  stream?.getTracks().forEach(t=>t.stop()); stream=null;
+  $('cam').hidden=$('flip').hidden=true; $('camBtn').classList.remove('on');
+}
+async function start(){
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing}});
+    $('cam').srcObject=stream;
+    $('cam').hidden=$('flip').hidden=false; $('camBtn').classList.add('on');
+  }catch(e){ add('No pude abrir la cámara. Revisá los permisos.'); }
+}
+$('camBtn').onclick=()=>stream?stop():start();
+$('flip').onclick=()=>{
+  facing=facing==='user'?'environment':'user';
+  if(stream){stop();start()}
+};
+</script>
+</body>
+</html>
